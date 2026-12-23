@@ -1,0 +1,24 @@
+{
+  "name": "dwg-web",
+  "version": "1.0.0",
+  "description": "Upload a DWG and view it in the browser",
+  "scripts": {
+    "start": "node build.mjs && node server.js",
+    "build": "node build.mjs",
+    "convert": "node src/node.js",
+    "test": "node --test"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "GPL-3.0",
+  "dependencies": {
+    "@mlightcad/libredwg-web": "^0.10.0",
+    "earcut": "^3.3.0",
+    "esbuild": "^0.28.2"
+  },
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=20"
+  }
+}
