@@ -157,6 +157,7 @@ export function convert(db) {
   // Reset for every space (model, then each sheet); ents, layers and skipped are shared by all of them.
   let groups, texts, rays
   // For snapping: dashes and the short chords of an arc are drawn in groups marked raw, and what they stand for is kept here.
+  let inserts // [x, y, layer] of each block
   let spans, arcs // [x1, y1, x2, y2, entity, layer] and [cx, cy, radius, start, sweep, entity, layer]
   let boxes, hidden // [x0, y0, x1, y1, points] of each entity, blocks taken apart: on visible layers, on switched-off layers
   const ents = [], skipped = {}
@@ -382,6 +383,7 @@ export function convert(db) {
         const b = blocks.get(String(e.name).toUpperCase())
         if (!b) return skip('INSERT with missing block')
         if (b.flags & 4 && !b.entities?.length) skip('XREF not loaded')
+        if (!NOTE.test(ents[c.ent].t)) inserts.push([...ap(m, e.insertionPoint.x, e.insertionPoint.y), c.layer])
         const cs = Math.cos(e.rotation || 0), sn = Math.sin(e.rotation || 0), sx = e.xScale || 1, sy = e.yScale || 1
         for (let i = 0; i < Math.max(1, e.columnCount || 1); i++) for (let j = 0; j < Math.max(1, e.rowCount || 1); j++) {
           const x = i * (e.columnSpacing || 0), y = j * (e.rowSpacing || 0)
@@ -455,7 +457,7 @@ export function convert(db) {
   // Converts one list of entities into a space. Coordinates are stored relative to the space's own
   // origin, so 32-bit floats stay accurate at survey coordinates.
   function space(name, entities, frames = []) {
-    groups = new Map(); texts = []; rays = []; spans = []; arcs = []; boxes = []; hidden = []; cur = 0
+    groups = new Map(); texts = []; rays = []; spans = []; arcs = []; inserts = []; boxes = []; hidden = []; cur = 0
     const from = ents.length
     walk(entities, I, null, 0)
     const seen = boxes.filter(Boolean)
@@ -471,7 +473,7 @@ export function convert(db) {
     for (let i = from; i < ents.length; i++) if (ents[i].p) ents[i].p = ents[i].p.map((v, k) => v - (k % 2 ? oy : ox))
     packed.push({ list, ox, oy })
     const keep = (l, xs, e) => l.filter(q => q.every(Number.isFinite) && !NOTE.test(ents[q[e]].t)).map(q => q.map((v, i) => i >= e ? v : +(i < xs ? v - (i % 2 ? oy : ox) : v).toPrecision(10)))
-    const s = { name, origin: [ox, oy], bounds: [b[0] - ox, b[1] - oy, b[2] - ox, b[3] - oy], groups: meta, texts, spans: keep(spans, 4, 4), arcs: keep(arcs, 2, 5), viewports: [] }
+    const s = { name, origin: [ox, oy], bounds: [b[0] - ox, b[1] - oy, b[2] - ox, b[3] - oy], groups: meta, texts, spans: keep(spans, 4, 4), arcs: keep(arcs, 2, 5), inserts: inserts.filter(q => q.every(Number.isFinite)).map(([x, y, l]) => [+(x - ox).toPrecision(10), +(y - oy).toPrecision(10), l]), viewports: [] }
     spaces.push(s)
     return s
   }

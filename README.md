@@ -37,6 +37,7 @@ Conversions run one at a time, each in its own process, because a large drawing 
 |---|---|
 | server.js | Uploads, conversion queue, pages |
 | src/convert.js | Turns DWG entities into lines, triangles and texts. Add new entity types in `draw()` |
+| src/snap.js | Object snap |
 | src/members.js | Finds the beams and columns beside a slab |
 | src/pdf.js | Writes the PDF |
 | src/measure.js | Measuring tools and how they are drawn |
@@ -73,8 +74,9 @@ The parser, `@mlightcad/libredwg-web`, is GPL-3.0, so this project is too. Befor
 ## Measuring
 
 **Tools** opens the measuring tools: distance, angle, area, coordinates, laser (clear width and height
-between the nearest lines) and calibrate. Points snap to the centres of circles and arcs, line ends, crossings, middles and edges. Arcs are
-exact, and a dashed line counts as one line.
+between the nearest lines) and calibrate. **Object snap** chooses what points snap to, with the same 14 types as AutoCAD; F3 turns snapping on or
+off. Arcs are exact, and a dashed line counts as one line. The drawing is flat, so Intersection and
+Apparent intersection find the same points.
 Hatches, dimensions and leaders are ignored when snapping. Measurements stay until you delete or
 clear them, and are not saved. Calibration is remembered per drawing in the browser.
 Enter finishes an area, Esc cancels, Delete removes the selected or last measurement.

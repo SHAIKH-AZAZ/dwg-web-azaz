@@ -1,3 +1,4 @@
+import { MODES } from './snap.js'
 // The measuring tools. Every measurement keeps its points in the units of the view it was made in,
 // so one made through a sheet's viewport reads in real size.
 const POINTS = { distance: 2, calibrate: 2, angle: 3, area: Infinity, coordinates: 1, laser: 1, spread: Infinity, adjacent: Infinity, bars: 2, pdf: 2 }
@@ -9,7 +10,7 @@ export const HINTS = {
   adjacent: 'Click the corners of the slab, then the first one again to find the beams and columns beside it', pdf: 'Click two opposite corners of the area to save'
 }
 export const COLORS = { X: '#ff9a1f', Y: '#4cc9f0', beam: '#5b9dff', column: '#59d185' }
-const HOT = '#ff9a1f', INK = '#1b1f24', SELECTED = '#5cc8ff'
+const HOT = '#ff9a1f', FONT = '600 13px system-ui, sans-serif', INK = '#1b1f24', SELECTED = '#5cc8ff'
 const length = P => P.slice(1).reduce((s, p, i) => s + Math.hypot(p[0] - P[i][0], p[1] - P[i][1]), 0)
 
 export function areaOf(P) { return Math.abs(P.reduce((s, p, i) => { const q = P[(i + 1) % P.length]; return s + p[0] * q[1] - q[0] * p[1] }, 0)) / 2 }
@@ -21,7 +22,7 @@ export function angleOf([a, b, c]) {
 export class Measure {
   constructor(v) { this.v = v; this.tool = null; this.digits = 0; this.unit = ''; this.reset() }
   reset(factors = {}) { this.list = []; this.live = this.hover = this.sel = null; this.boxes = []; this.factors = factors }
-  start(tool) { this.tool = tool; this.live = this.hover = null; this.v.draw() }
+  start(tool) { this.tool = tool; this.live = this.hover = this.v.track = null; this.v.draw() }
   cancel() { const had = !!this.live; this.live = null; this.v.draw(); return had }
   remove() {
     const m = this.sel ?? this.list.at(-1)
@@ -37,7 +38,7 @@ export class Measure {
   move(p) {
     if (this.tool === 'laser') { this.hover = null; return }
     if (this.tool === 'bars') { const view = this.live?.view ?? this.v.viewAt(...p); this.hover = { view, line: this.v.line(...p, view) } }
-    else this.hover = this.v.snap(...p, this.tool === 'pdf' ? 0 : this.live?.view)
+    else this.hover = this.v.snap(...p, this.tool === 'pdf' ? 0 : this.live?.view, this.live?.pts.at(-1))
     this.v.draw()
   }
   click(p) {
@@ -57,7 +58,7 @@ export class Measure {
       if (rays.length) this.list.push({ tool: 'laser', view, space: this.at(), rays })
       return this.v.draw()
     }
-    const s = this.v.snap(...p, this.tool === 'pdf' ? 0 : this.live?.view)
+    const s = this.v.snap(...p, this.tool === 'pdf' ? 0 : this.live?.view, this.live?.pts.at(-1))
     const m = this.live ??= { tool: this.tool, view: s.view, space: this.at(), pts: [] }
     const V = this.v.views()[m.view], q = this.v.screen(...s.p, V), close = o => { const [x, y] = this.v.screen(...o, V); return Math.hypot(x - q[0], y - q[1]) < 8 }
     if (OUTLINE.test(m.tool) && m.pts.length > 2 && (close(m.pts[0]) || close(m.pts.at(-1)))) return this.finish()
@@ -121,7 +122,7 @@ export class Measure {
       const [a, b, c] = m.pts.map(at), s = Math.atan2(a[1] - b[1], a[0] - b[0]), e = Math.atan2(c[1] - b[1], c[0] - b[0])
       x.beginPath(); x.arc(...b, 26, s, e, ((e - s) % 6.283185307 + 6.283185307) % 6.283185307 > Math.PI); x.stroke()
     }
-    x.font = '600 13px system-ui, sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle'
+    x.font = FONT; x.textAlign = 'center'; x.textBaseline = 'middle'
     for (const [s, p] of this.labels(m)) {
       const [px, py] = at(p), w = x.measureText(s).width + 14, dy = m.tool === 'angle' || m.tool === 'coordinates' ? -24 : 0
       const b = { m, x: px - w / 2, y: py + dy - 11, w, h: 22 }
@@ -129,13 +130,28 @@ export class Measure {
       if (!m.open) this.boxes.push(b)
     }
   }
-  marker(x, { p, kind }, V) {
+  marker(x, { p, kind, guide }, V) {
+    const T = this.v.track
+    x.strokeStyle = HOT; x.lineWidth = 1
+    for (const { end } of T?.ends ?? []) { const [a, b] = this.v.screen(...end, V); x.beginPath(); x.moveTo(a - 4, b); x.lineTo(a + 4, b); x.moveTo(a, b - 4); x.lineTo(a, b + 4); x.stroke() }
+    if (guide) { x.setLineDash([5, 5]); x.beginPath(); guide.forEach((q, i) => { x[i ? 'lineTo' : 'moveTo'](...this.v.screen(...q, V)) }); x.stroke(); x.setLineDash([]) }
+    if (kind === 'parallel' && T?.line) { x.beginPath(); x.moveTo(...this.v.screen(...T.line.a, V)); x.lineTo(...this.v.screen(...T.line.b, V)); x.stroke() }
     const [a, b] = this.v.screen(...p, V); x.strokeStyle = HOT; x.lineWidth = 2; x.beginPath()
     if (kind === 'end') x.rect(a - 5, b - 5, 10, 10)
     else if (kind === 'middle') { x.moveTo(a, b - 6); x.lineTo(a + 6, b + 5); x.lineTo(a - 6, b + 5); x.closePath() }
-    else if (kind === 'cross') { x.moveTo(a - 5, b - 5); x.lineTo(a + 5, b + 5); x.moveTo(a + 5, b - 5); x.lineTo(a - 5, b + 5) }
+    else if (kind === 'cross' || kind === 'apparent') { x.moveTo(a - 5, b - 5); x.lineTo(a + 5, b + 5); x.moveTo(a + 5, b - 5); x.lineTo(a - 5, b + 5) }
     else if (kind === 'centre') { x.arc(a, b, 7, 0, 7); x.moveTo(a - 3, b); x.lineTo(a + 3, b); x.moveTo(a, b - 3); x.lineTo(a, b + 3) }
+    else if (kind === 'quadrant') { x.moveTo(a, b - 7); x.lineTo(a + 7, b); x.lineTo(a, b + 7); x.lineTo(a - 7, b); x.closePath() }
+    else if (kind === 'perpendicular') { x.moveTo(a - 6, b - 6); x.lineTo(a - 6, b + 6); x.lineTo(a + 6, b + 6); x.moveTo(a - 6, b); x.lineTo(a, b); x.lineTo(a, b + 6) }
+    else if (kind === 'tangent') { x.arc(a, b + 1, 5, 0, 7); x.moveTo(a - 7, b - 5); x.lineTo(a + 7, b - 5) }
+    else if (kind === 'node') { x.arc(a, b, 6, 0, 7); x.moveTo(a - 4, b - 4); x.lineTo(a + 4, b + 4); x.moveTo(a + 4, b - 4); x.lineTo(a - 4, b + 4) }
+    else if (kind === 'insertion') { x.rect(a - 6, b - 6, 7, 7); x.rect(a - 1, b - 1, 7, 7) }
+    else if (kind === 'geometric') { for (let i = 0; i < 5; i++) x.lineTo(a + 7 * Math.sin(i * 1.2566), b - 7 * Math.cos(i * 1.2566)); x.closePath() }
+    else if (kind === 'parallel') { x.moveTo(a - 6, b + 5); x.lineTo(a + 2, b - 6); x.moveTo(a - 1, b + 5); x.lineTo(a + 7, b - 6) }
     else x.arc(a, b, 4, 0, 7)
     x.stroke()
+    x.font = FONT; x.textAlign = 'left'; x.textBaseline = 'middle'
+    const name = MODES[kind], w = x.measureText(name).width + 10
+    x.fillStyle = INK; x.fillRect(a + 13, b + 11, w, 20); x.fillStyle = HOT; x.fillText(name, a + 18, b + 22)
   }
 }

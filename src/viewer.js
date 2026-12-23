@@ -1,7 +1,8 @@
 // WebGL2 for geometry, a 2D canvas on top for text and measurements.
 import { Measure } from './measure.js'
 import { NOTE } from './format.js'
-import { intersections, projectToEdge } from './cadcraft/snapping.js'
+import { snap } from './snap.js'
+import { projectToEdge } from './cadcraft/snapping.js'
 const VS = `#version 300 es
 in vec2 p; uniform vec2 c, s, o; void main(){ gl_Position = vec4((p - c) * s + o, 0., 1.); gl_PointSize = 3.; }`
 const FS = `#version 300 es
@@ -227,51 +228,21 @@ export class Viewer {
     return fill
   }
   // Straight lines people measure to, as [x1, y1, x2, y2, type]: not hatch patterns, nor dimensions and leaders,
-  // whose ends sit just off the real corner. A dashed line comes as one line. chords adds the pieces of arcs.
-  *lines(V, chords) {
+  // whose ends sit just off the real corner. A dashed line comes as one line. chords adds the pieces of arcs;
+  // box limits them to those near [x1, y1, x2, y2].
+  *lines(V, chords, [x0, y0, x1, y1] = [-Infinity, -Infinity, Infinity, Infinity]) {
     const { owner, head, pos } = this.scene
     for (const g of V.space.groups) if (g.kind === 'line' && (chords || !g.raw) && this.shown(V, g.layer))
       for (let n = 0, i = g.first * 2; n < g.count / 2; n++, i += 4) {
+        const a = pos[i], b = pos[i + 1], c = pos[i + 2], d = pos[i + 3]
+        if ((a < x0 && c < x0) || (a > x1 && c > x1) || (b < y0 && d < y0) || (b > y1 && d > y1)) continue
         const t = head.ents[owner[g.own + n]].t
-        if (!NOTE.test(t)) yield [pos[i], pos[i + 1], pos[i + 2], pos[i + 3], t]
+        if (!NOTE.test(t)) yield [a, b, c, d, t]
       }
     for (const [a, b, c, d, e, l] of V.space.spans ?? []) if (this.shown(V, l)) yield [a, b, c, d, head.ents[e].t]
   }
-  // The point to use for a click: a circle's centre when the click is inside it, a line's end, a crossing or a
-  // middle within 10 px, else the nearest point on a line or arc within 6 px, else the click itself.
-  snap(sx, sy, view = this.viewAt(sx, sy)) {
-    const V = this.views()[view], w = this.world(sx, sy, V), [x, y] = w, r = 10 / V.scale, near = []
-    let best = null, edge = null, de = 6 / V.scale
-    const rank = { centre: 0, end: 1, cross: 2, middle: 3 }
-    const tryAt = (kind, p) => {
-      const d = Math.hypot(p[0] - x, p[1] - y)
-      if (d <= r && (!best || rank[kind] < rank[best.kind] || (kind === best.kind && d < best.d))) best = { kind, p, d }
-    }
-    const touch = (p, item) => {
-      const off = Math.hypot(p[0] - x, p[1] - y)
-      if (off > r) return false
-      if (off < de) { de = off; edge = p }
-      if (near.length < 60) near.push(item)
-      return true
-    }
-    for (const [a, b, c, d, t] of this.lines(V)) {
-      if (Math.min(a, c) > x + r || Math.max(a, c) < x - r || Math.min(b, d) > y + r || Math.max(b, d) < y - r) continue
-      const item = { a: [a, b], b: [c, d] }
-      if (!touch(projectToEdge(w, item).slice(0, 2), item) || t === 'ELLIPSE' || t === 'SPLINE') continue
-      tryAt('end', item.a); tryAt('end', item.b)
-      if (/LINE/.test(t)) tryAt('middle', [(a + c) / 2, (b + d) / 2])
-    }
-    for (const [cx, cy, radius, start, sweep, , l] of V.space.arcs ?? []) {
-      const d = Math.hypot(x - cx, y - cy)
-      if (d > radius + r || !this.shown(V, l)) continue
-      if (d <= radius) tryAt('centre', [cx, cy])
-      if (d < radius - r) continue
-      const on = a => [cx + radius * Math.cos(a), cy + radius * Math.sin(a)], item = { center: [cx, cy], radius, start, sweep, a: on(start), b: on(start + sweep) }
-      if (touch(projectToEdge(w, item).slice(0, 2), item) && Math.abs(sweep) < 6.283) { tryAt('end', item.a); tryAt('end', item.b) }
-    }
-    near.forEach((a, i) => { for (const b of near.slice(i + 1)) for (const p of intersections(a, b)) tryAt('cross', p.slice(0, 2)) })
-    return best ? { p: best.p, kind: best.kind, view } : { p: edge ?? w, kind: edge && 'edge', view }
-  }
+  // The point to use for a click, see snap.js.
+  snap(sx, sy, view = this.viewAt(sx, sy), from) { return snap(this, sx, sy, view, from) }
   // The straight line under a screen point, or null.
   line(sx, sy, view) {
     const V = this.views()[view], w = this.world(sx, sy, V)

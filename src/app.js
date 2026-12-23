@@ -6,6 +6,7 @@ import { squareSpread, lineSpread } from './cadcraft/spread.js'
 import { polygonError } from './cadcraft/adjacent.js'
 import { findMembers, kindOf } from './members.js'
 import { pdf } from './pdf.js'
+import { MODES, DEFAULTS } from './snap.js'
 // Set by build.mjs. Online: the server converts, and this page contains no DWG parser.
 const ONLINE = __ONLINE__
 const $ = s => document.querySelector(s)
@@ -330,6 +331,22 @@ $('#units').onchange = e => {
   recalc(); if (shown) showWall(shown); v.draw()
 }
 $('#text').oninput = search
+// Object snap settings, remembered in this browser.
+function snaps(modes, off) {
+  v.snaps = new Set(modes); v.snapOff = off; v.track = null; v.draw()
+  try { localStorage.snaps = JSON.stringify({ modes: [...modes], off }) } catch {}
+  $('#snapon').checked = !off; $('#osnap').setAttribute('aria-pressed', !off)
+  for (const c of document.querySelectorAll('#snaps div input')) { c.checked = v.snaps.has(c.name); c.disabled = off }
+}
+if (v) {
+  $('#snaps div').append(...Object.entries(MODES).map(([k, name]) => { const l = document.createElement('label'), c = document.createElement('input'); c.type = 'checkbox'; c.name = k; l.append(c, name); return l }))
+  $('#snaps form').onchange = () => snaps([...document.querySelectorAll('#snaps div input:checked')].map(c => c.name), !$('#snapon').checked)
+  $('#snapdef').onclick = () => snaps(DEFAULTS, false)
+  $('#osnap').onclick = () => $('#snaps').showModal()
+  let saved
+  try { saved = JSON.parse(localStorage.snaps) } catch {}
+  snaps((saved?.modes ?? DEFAULTS).filter(k => MODES[k]), !!saved?.off)
+}
 if (v) v.tools.onpdf = async ([[a, b], [c, d]]) => {
   if (a === c || b === d) return
   say('Making the PDF…')
@@ -362,7 +379,7 @@ $('#find').oninput = layers
 const all = on => { v.scene.head.layers.forEach(l => { l.on = on }); layers(); v.draw() }
 $('#all').onclick = () => all(true); $('#none').onclick = () => all(false)
 $('#save').onclick = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([bytesOut])); a.download = fileName.replace(/\.\w+$/, '') + '.cadb'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1e4) }
-addEventListener('keydown', e => { if (e.target.matches('input:not([type=checkbox]), select') || !v?.scene) return; if (e.key === 'Escape') { if (v.tools.cancel()) return; if (v.tools.tool) return tool(null); v.select(-1) } else if (e.key === 'Enter' && v.tools.live) v.tools.finish(); else if ((e.key === 'Delete' || e.key === 'Backspace') && v.tools.tool) v.tools.remove(); else if (e.key === 'f') v.fit(); else if (e.key === 'm') $('#measure').click() })
+addEventListener('keydown', e => { if (e.target.matches('input:not([type=checkbox]), select') || !v?.scene || document.querySelector('dialog[open]')) return; if (e.key === 'F3') { e.preventDefault(); snaps([...v.snaps], !v.snapOff); say(`Object snap ${v.snapOff ? 'off' : 'on'}`); setTimeout(() => { if (/^Object snap/.test($('#msg').textContent)) say('') }, 1200) } else if (e.key === 'Escape') { if (v.tools.cancel()) return; if (v.tools.tool) return tool(null); v.select(-1) } else if (e.key === 'Enter' && v.tools.live) v.tools.finish(); else if ((e.key === 'Delete' || e.key === 'Backspace') && v.tools.tool) v.tools.remove(); else if (e.key === 'f') v.fit(); else if (e.key === 'm') $('#measure').click() })
 addEventListener('dragover', e => { e.preventDefault(); document.body.classList.add('drag') })
 addEventListener('dragleave', e => { if (!e.relatedTarget) document.body.classList.remove('drag') })
 addEventListener('drop', e => { e.preventDefault(); document.body.classList.remove('drag'); open(e.dataTransfer.files[0]) })

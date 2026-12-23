@@ -5,6 +5,7 @@ import { convert } from '../src/convert.js'
 import { encode, decode } from '../src/format.js'
 import { Viewer } from '../src/viewer.js'
 import { findMembers, kindOf } from '../src/members.js'
+import { snap } from '../src/snap.js'
 import { pdf } from '../src/pdf.js'
 
 const pt = (x, y) => ({ x, y, z: 0 }), base = (type, layer, o) => ({ type, layer, colorIndex: 256, ...o })
@@ -27,7 +28,7 @@ function viewer(s) {
   const M = s.head.spaces[0], v = Object.create(Viewer.prototype), [ox, oy] = M.origin
   const V = { space: M, cx: -ox, cy: -oy, scale: 1, mx: 0, my: 0 }
   Object.assign(v, { scene: s, space: M, windows: [], views: () => [V], viewAt: () => 0 })
-  return { v, snap: (x, y) => { const r = v.snap(x, -y); return { kind: r.kind, p: r.p.map((n, i) => +(n + M.origin[i]).toFixed(3) + 0) } } }
+  return { v, snap: (x, y, from, now) => { const r = snap(v, x, -y, 0, from?.map((n, i) => n - M.origin[i]), now); return { kind: r.kind, p: r.p.map((n, i) => +(n + M.origin[i]).toFixed(3) + 0) } } }
 }
 
 test('snap: exact arcs, centres, nested mirrored blocks and dashed lines', () => {
@@ -84,4 +85,33 @@ test('pdf: a valid file whose contents are cut to the area', async () => {
   const from = text.indexOf('stream\n') + 7, body = inflateSync(buf.subarray(from, text.indexOf('\nendstream'))).toString()
   assert.equal(body.match(/ m$/gm).length, 1)
   assert.match(body, /\(\\33012 \\050T\\051 \?\) Tj/)
+})
+
+test('snap: every other mode, only when switched on', () => {
+  const { v, snap } = viewer(scene([
+    base('CIRCLE', '0', { center: pt(0, 0), radius: 100 }), line(500, 0, 800, 0), line(500, 300, 500, 600), poly('0', [[1000, 0], [1200, 0], [1200, 100], [1100, 100], [1100, 200], [1000, 200]]),
+    base('POINT', '0', { position: pt(1500, 0) }), base('INSERT', '0', { name: 'B', insertionPoint: pt(1500, 300) }), base('TEXT', '0', { text: 'SW1', startPoint: pt(1500, 600), textHeight: 50 })
+  ], [{ name: 'B', handle: 'BB', entities: [line(100, 0, 200, 0)] }]))
+  const only = (...m) => { v.snaps = new Set(m); v.track = null }
+  const cases = [
+    ['quadrant', [3, 104], [0, 100]], ['node', [1503, 3], [1500, 0]], ['insertion', [1504, 303], [1500, 300]], ['insertion', [1503, 597], [1500, 600]],
+    ['geometric', [1083, 85], [1083.333, 83.333]], ['perpendicular', [603, 4], [600, 0], [600, 450]], ['perpendicular', [103, 4], [100, 0], [300, 0]],
+    ['tangent', [52, 84], [50, 86.603], [200, 0]]
+  ]
+  for (const [kind, click, p, from] of cases) {
+    only(kind); assert.deepEqual(snap(...click, from), { kind, p })
+    only(); assert.equal(snap(...click, from).kind, null)
+  }
+  only('end', 'extension')
+  snap(502, 2, null, 0); snap(503, 2, null, 300) // rest on one end
+  assert.deepEqual(snap(420, 4, null, 400), { kind: 'extension', p: [420, 0] })
+  assert.equal(snap(650, 60, null, 500).kind, null)
+  snap(502, 298, null, 600); snap(480, 200, null, 900) // and on another: the two extensions meet
+  assert.deepEqual(snap(497, 4, null, 1000).p, [500, 0])
+  only('end', 'extension'); snap(502, 2, null, 0); assert.equal(snap(420, 4, null, 50).kind, null) // passing over is not resting
+  only('parallel')
+  snap(600, 1, [0, 700], 0); snap(610, 1, [0, 700], 300)
+  assert.deepEqual(snap(300, 703, [0, 700], 400), { kind: 'parallel', p: [300, 700] })
+  only('apparent'); assert.equal(snap(1002, 2).kind, 'apparent')
+  v.snapOff = true; assert.equal(snap(1002, 2).kind, null)
 })

@@ -1,6 +1,6 @@
 // .cadb file: "CADB" | u32 jsonBytes | u32 posFloats | u32 owners | json (padded to 4) | Float32 positions | Uint32 owners
 // Raise this when convert.js stores something new: the server then converts its drawings again.
-export const VERSION = 4
+export const VERSION = 5
 export function encode({ head, pos, owner }) {
   const j = new TextEncoder().encode(JSON.stringify(head)), pad = (4 - j.length % 4) % 4
   const buf = new ArrayBuffer(16 + j.length + pad + pos.byteLength + owner.byteLength), u8 = new Uint8Array(buf)
