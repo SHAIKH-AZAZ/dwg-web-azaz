@@ -1,7 +1,7 @@
 // DwgDatabase (from the parser) -> flat 2D scene: line segments, filled triangles, texts.
 // Pure JavaScript: runs the same in Node and in a browser worker.
 import earcut from 'earcut'
-import { VERSION } from './format.js'
+import { NOTE, VERSION } from './format.js'
 
 const TAU = Math.PI * 2
 const I = [1, 0, 0, 1, 0, 0]
@@ -58,13 +58,17 @@ function ellPts(c, maj, ratio, a0, sweep) {
   }
   return out
 }
-// Points of one polyline span. bulge = tan(sweep / 4).
-function bulgePts(p, q, b) {
-  if (!b || Math.abs(b) < 1e-9) return [p, q]
-  const dx = q[0] - p[0], dy = q[1] - p[1], L = Math.hypot(dx, dy)
-  if (L < 1e-12) return [p, q]
+// The arc of one polyline span: [cx, cy, radius, start, sweep], or null if it is straight. bulge = tan(sweep / 4).
+function bulgeArc(p, q, b) {
+  const dx = q[0] - p[0], dy = q[1] - p[1]
+  if (!b || Math.abs(b) < 1e-9 || Math.hypot(dx, dy) < 1e-12) return null
   const k = (1 - b * b) / (4 * b), cx = (p[0] + q[0]) / 2 - dy * k, cy = (p[1] + q[1]) / 2 + dx * k
-  const pts = arcPts(cx, cy, Math.hypot(p[0] - cx, p[1] - cy), Math.atan2(p[1] - cy, p[0] - cx), 4 * Math.atan(b))
+  return [cx, cy, Math.hypot(p[0] - cx, p[1] - cy), Math.atan2(p[1] - cy, p[0] - cx), 4 * Math.atan(b)]
+}
+function bulgePts(p, q, b) {
+  const arc = bulgeArc(p, q, b)
+  if (!arc) return [p, q]
+  const pts = arcPts(...arc)
   pts[0] = p; pts[pts.length - 1] = q
   return pts
 }
@@ -152,14 +156,16 @@ export function convert(db) {
 
   // Reset for every space (model, then each sheet); ents, layers and skipped are shared by all of them.
   let groups, texts, rays
+  // For snapping: dashes and the short chords of an arc are drawn in groups marked raw, and what they stand for is kept here.
+  let spans, arcs // [x1, y1, x2, y2, entity, layer] and [cx, cy, radius, start, sweep, entity, layer]
   let boxes, hidden // [x0, y0, x1, y1, points] of each entity, blocks taken apart: on visible layers, on switched-off layers
   const ents = [], skipped = {}
   const skip = t => { skipped[t] = (skipped[t] || 0) + 1 }
   const grp = (kind, c) => {
     const z = kind === 'line' ? 2 : c.back ? 0 : 1 // hatches behind thick lines and solids, thin lines on top
-    const k = z + '|' + c.layer + '|' + c.color
+    const k = z + '|' + c.layer + '|' + c.color + (c.raw ? '|raw' : '')
     let g = groups.get(k)
-    if (!g) groups.set(k, g = { kind, z, layer: c.layer, color: c.color, v: [], e: [] })
+    if (!g) groups.set(k, g = { kind, z, layer: c.layer, color: c.color, raw: c.raw, v: [], e: [] })
     return g
   }
   let cur = 0
@@ -186,6 +192,8 @@ export function convert(db) {
     if (!c.nested) ents[c.ent].len = (ents[c.ent].len || 0) + len
     const pat = c.dash, tot = pat?.reduce((s, d) => s + Math.abs(d), 0) * c.dashScale
     if (!pat?.length || !(tot > 0) || len / tot > 3000 || len < tot * 0.5) { for (let i = 1; i < P.length; i++) seg(c, P[i - 1], P[i]); return }
+    c = { ...c, raw: true }
+    if (!c.curve) for (let i = 1; i < P.length; i++) spans.push([...P[i - 1], ...P[i], c.ent, c.layer])
     let k = 0, left = Math.abs(pat[0]) * c.dashScale || tot * 0.01
     for (let i = 1; i < P.length; i++) {
       const a = P[i - 1], b = P[i], L = Math.hypot(b[0] - a[0], b[1] - a[1])
@@ -198,6 +206,17 @@ export function convert(db) {
       }
     }
   }
+  // Records exact arcs and returns the context to draw their chords with. A stretched circle is not an arc.
+  function curves(c, list, m) {
+    const s = Math.hypot(m[0], m[1])
+    if (!(s > 0) || Math.abs(Math.hypot(m[2], m[3]) - s) > 1e-6 * s || Math.abs(m[0] * m[2] + m[1] * m[3]) > 1e-6 * s * s) return c
+    for (const [x, y, r, a, sweep] of list) {
+      const o = ap(m, x, y), p = ap(m, x + r * Math.cos(a), y + r * Math.sin(a))
+      arcs.push([...o, r * s, Math.atan2(p[1] - o[1], p[0] - o[0]), m[0] * m[3] < m[1] * m[2] ? -sweep : sweep, c.ent, c.layer])
+    }
+    return { ...c, raw: true, curve: true }
+  }
+  function round(c, x, y, r, a, sweep, m) { path(curves(c, [[x, y, r, a, sweep]], m), arcPts(x, y, r, a, sweep), m) }
   // Polyline with width (thick rebar lines, donuts used as bar dots).
   function ribbon(c, pts, w, m, closed) {
     const n = pts.length, L = [], R = []
@@ -214,9 +233,10 @@ export function convert(db) {
   }
   function poly(c, verts, closed, m, constW) {
     const pts = [], w = []
-    const n = verts.length
+    const n = verts.length, round = [], straight = []
     for (let i = 0; i < (closed ? n : n - 1); i++) {
-      const a = verts[i], b = verts[(i + 1) % n], q = bulgePts([a.x, a.y], [b.x, b.y], a.bulge)
+      const a = verts[i], b = verts[(i + 1) % n], arc = bulgeArc([a.x, a.y], [b.x, b.y], a.bulge), q = bulgePts([a.x, a.y], [b.x, b.y], a.bulge)
+      if (arc) round.push(arc); else straight.push([a, b])
       const w0 = a.startWidth || constW || 0, w1 = a.endWidth || constW || 0
       q.forEach((p, j) => { if (j < q.length - 1) { pts.push(p); w.push(w0 + (w1 - w0) * j / (q.length - 1)) } })
       if (!closed && i === n - 2) { pts.push([b.x, b.y]); w.push(w1) }
@@ -226,7 +246,9 @@ export function convert(db) {
     if (P.length < 2) return
     if (closed && P.length > 2 && Math.hypot(P[0][0] - P.at(-1)[0], P[0][1] - P.at(-1)[1]) < 1e-9) { P.pop(); W.pop() }
     if (W.some(v => v > 0)) ribbon(c, P, W, m, closed)
-    path(c, P, m, closed)
+    const k = round.length ? curves(c, round, m) : c
+    if (k !== c) for (const [a, b] of straight) spans.push([...ap(m, a.x, a.y), ...ap(m, b.x, b.y), c.ent, c.layer])
+    path(k, P, m, closed)
   }
   function hatch(c, e, m) {
     let loops = (e.boundaryPaths ?? []).map(hatchLoop).filter(l => l.length > 2)
@@ -330,8 +352,8 @@ export function convert(db) {
     const m = ocs(m0, e), P = p => [p.x, p.y]
     switch (e.type) {
       case 'LINE': return path(c, [P(e.startPoint), P(e.endPoint)], m0)
-      case 'CIRCLE': if (!c.nested) ents[c.ent].r = e.radius; return path(c, arcPts(e.center.x, e.center.y, e.radius, 0, TAU), m)
-      case 'ARC': if (!c.nested) ents[c.ent].r = e.radius; return path(c, arcPts(e.center.x, e.center.y, e.radius, e.startAngle, ccw(e.startAngle, e.endAngle)), m)
+      case 'CIRCLE': if (!c.nested) ents[c.ent].r = e.radius; return round(c, e.center.x, e.center.y, e.radius, 0, TAU, m)
+      case 'ARC': if (!c.nested) ents[c.ent].r = e.radius; return round(c, e.center.x, e.center.y, e.radius, e.startAngle, ccw(e.startAngle, e.endAngle), m)
       case 'ELLIPSE': return path(c, ellPts(e.center, e.majorAxisEndPoint, e.axisRatio * (e.extrusionDirection?.z < 0 ? -1 : 1), e.startAngle, ccw(e.startAngle, e.endAngle)), m0)
       case 'SPLINE': return path(c, splinePts(e), m0)
       case 'LWPOLYLINE': return poly(c, e.vertices, !!(e.flag & 1) || !!(e.flag & 512), m, e.constantWidth)
@@ -433,7 +455,7 @@ export function convert(db) {
   // Converts one list of entities into a space. Coordinates are stored relative to the space's own
   // origin, so 32-bit floats stay accurate at survey coordinates.
   function space(name, entities, frames = []) {
-    groups = new Map(); texts = []; rays = []; boxes = []; hidden = []; cur = 0
+    groups = new Map(); texts = []; rays = []; spans = []; arcs = []; boxes = []; hidden = []; cur = 0
     const from = ents.length
     walk(entities, I, null, 0)
     const seen = boxes.filter(Boolean)
@@ -442,13 +464,14 @@ export function convert(db) {
     for (const [c, p, u, both] of rays) { seg(c, both ? [p[0] - u.x * D, p[1] - u.y * D] : p, [p[0] + u.x * D, p[1] + u.y * D]) }
     const list = [...groups.values()].sort((a, b) => a.z - b.z), meta = []
     for (const g of list) {
-      meta.push({ kind: g.kind, layer: g.layer, color: g.color, first: nv / 2, count: g.v.length / 2, own: ne })
+      meta.push({ kind: g.kind, layer: g.layer, color: g.color, raw: g.raw, first: nv / 2, count: g.v.length / 2, own: ne })
       nv += g.v.length; ne += g.e.length
     }
     for (const t of texts) { t.x -= ox; t.y -= oy }
     for (let i = from; i < ents.length; i++) if (ents[i].p) ents[i].p = ents[i].p.map((v, k) => v - (k % 2 ? oy : ox))
     packed.push({ list, ox, oy })
-    const s = { name, origin: [ox, oy], bounds: [b[0] - ox, b[1] - oy, b[2] - ox, b[3] - oy], groups: meta, texts, viewports: [] }
+    const keep = (l, xs, e) => l.filter(q => q.every(Number.isFinite) && !NOTE.test(ents[q[e]].t)).map(q => q.map((v, i) => i >= e ? v : +(i < xs ? v - (i % 2 ? oy : ox) : v).toPrecision(10)))
+    const s = { name, origin: [ox, oy], bounds: [b[0] - ox, b[1] - oy, b[2] - ox, b[3] - oy], groups: meta, texts, spans: keep(spans, 4, 4), arcs: keep(arcs, 2, 5), viewports: [] }
     spaces.push(s)
     return s
   }

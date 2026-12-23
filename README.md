@@ -37,6 +37,9 @@ Conversions run one at a time, each in its own process, because a large drawing 
 |---|---|
 | server.js | Uploads, conversion queue, pages |
 | src/convert.js | Turns DWG entities into lines, triangles and texts. Add new entity types in `draw()` |
+| src/members.js | Finds the beams and columns beside a slab |
+| src/pdf.js | Writes the PDF |
+| src/measure.js | Measuring tools and how they are drawn |
 | src/format.js | Reads and writes .cadb |
 | src/node.js | Command line and backend entry |
 | src/job.js, src/worker.js | Runs the same conversion in the browser: in a worker, or in the page where workers are blocked |
@@ -69,11 +72,38 @@ The parser, `@mlightcad/libredwg-web`, is GPL-3.0, so this project is too. Befor
 
 ## Measuring
 
-**Measure** opens the tools: distance, angle, area, coordinates, laser (clear width and height
-between the nearest lines) and calibrate. Points snap to line ends, crossings, middles and edges.
+**Tools** opens the measuring tools: distance, angle, area, coordinates, laser (clear width and height
+between the nearest lines) and calibrate. Points snap to the centres of circles and arcs, line ends, crossings, middles and edges. Arcs are
+exact, and a dashed line counts as one line.
 Hatches, dimensions and leaders are ignored when snapping. Measurements stay until you delete or
 clear them, and are not saved. Calibration is remembered per drawing in the browser.
 Enter finishes an area, Esc cancels, Delete removes the selected or last measurement.
+
+**Units** starts from the drawing's header, or mm when the dimensions are clearly too large for that
+unit. Change it if it is wrong: the bar and member tools depend on it.
+
+## Bars, beams and columns
+
+| Tool | What it does |
+|---|---|
+| Bar spread | Click a slab's corners. Fills it with bars in one or two directions and gives count, cut lengths, total length, and weight (Ø²/162) if you enter a diameter |
+| Repeat a bar | Click a bar, then a line across it. Repeats the bar along that line |
+| Beams beside a slab | Click a slab's corners. Lists the beams and columns touching each side, with size and area |
+
+The first bar lies on the edge of the outline. No cover, laps, hooks or bends are included, so click the
+outline of the bars, not of the concrete, when cover matters.
+
+Beam and column layers are guessed from their names; change them under the results. Beams must be
+100 to 1000 mm wide. Geometry inside blocks is included.
+
+The calculations in `src/cadcraft/` are from
+[cadcraft-tool](https://github.com/jsaumil/cadcraft-tool) by Saumil Jain, with its tests.
+
+## Find and PDF
+
+**Find text** searches the model and every sheet, or finds an object by its handle. **PDF of an area**
+saves a rectangle as a vector PDF, in colour or black, on A4 to A0. It holds the drawing only, not your
+measurements. Characters outside Western European fonts are written as "?", and the page tells you how many.
 
 ## Linking a plan to its schedule
 

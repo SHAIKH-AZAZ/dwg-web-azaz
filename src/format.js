@@ -1,6 +1,6 @@
 // .cadb file: "CADB" | u32 jsonBytes | u32 posFloats | u32 owners | json (padded to 4) | Float32 positions | Uint32 owners
 // Raise this when convert.js stores something new: the server then converts its drawings again.
-export const VERSION = 3
+export const VERSION = 4
 export function encode({ head, pos, owner }) {
   const j = new TextEncoder().encode(JSON.stringify(head)), pad = (4 - j.length % 4) % 4
   const buf = new ArrayBuffer(16 + j.length + pad + pos.byteLength + owner.byteLength), u8 = new Uint8Array(buf)
@@ -26,3 +26,5 @@ export function checkDwg(bytes) {
   if (!/^AC\d{4}$/.test(v)) throw new Error('This is not a DWG file (or it is an AutoCAD version older than R13).')
   return v
 }
+// Annotations: their lines are not something to measure to.
+export const NOTE = /^(HATCH|DIMENSION|LEADER|MULTILEADER)$/
